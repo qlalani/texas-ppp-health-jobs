@@ -10,7 +10,7 @@ Did Texas counties that received more Paycheck Protection Program (PPP) money pe
 
 ## How it improves on my Georgia paper
 
-This study follows my 2025 graduate paper, [PPP and health care employment in Georgia](https://github.com/qlalani/georgia-ppp-healthcare-employment).
+This study is an enhanced version of my 2025 graduate paper on Georgia. The [paper](original/paper/PPP-Employment-Georgia-2025.pdf) and its cleaned-up code are in [`original/`](original/).
 
 | | Georgia (2025) | Texas (2026) |
 | :--- | :--- | :--- |
@@ -38,6 +38,7 @@ This study follows my 2025 graduate paper, [PPP and health care employment in Ge
 | `paper/paper.Rmd` | Paper source. Results are filled in from the models |
 | `tests/test_results.R` | Checks on the data and results |
 | `outputs/` | Tables, figures and package versions |
+| `original/` | The 2025 Georgia paper, with its data and code |
 
 ## Run it
 

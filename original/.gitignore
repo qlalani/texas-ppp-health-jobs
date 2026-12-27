@@ -1,0 +1,9 @@
+# Raw downloads stay local. The loan files contain borrower names and addresses.
+data/raw/*
+!data/raw/README.md
+.Rhistory
+.RData
+.Rproj.user/
+.Renviron
+.DS_Store
+Rplots.pdf
