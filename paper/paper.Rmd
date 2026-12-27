@@ -1,0 +1,234 @@
+---
+title: "Did Paycheck Protection Program Loans Protect Health Care Jobs in Texas?"
+subtitle: "A County-Level Difference-in-Differences Study, 2017–2022"
+author: "Mohammed Lalani"
+date: "December 2026"
+bibliography: references.bib
+link-citations: true
+output:
+  pdf_document:
+    latex_engine: xelatex
+    number_sections: true
+mainfont: Charter
+fontsize: 11pt
+geometry: margin=1in
+linestretch: 1.12
+colorlinks: true
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{float}
+  - \floatplacement{figure}{H}
+  - \usepackage[font=small,labelfont=bf]{caption}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, out.width = "100%")
+options(knitr.kable.NA = "")
+x <- readRDS("../outputs/results.rds"); r <- x$results; n <- x$info$counts; g <- x$info$groups
+rownames(g) <- g$group
+pct  <- function(b, d = 1) { v <- 100 * (exp(b) - 1); paste0(if (v < 0) "−" else "+", formatC(abs(v), digits = d, format = "f"), "%") }
+pv   <- function(p) if (p < 0.001) "p < 0.001" else paste0("p = ", formatC(p, digits = if (p < 0.01 || abs(p - 0.05) < 0.005) 3 else 2, format = "f"))
+usd  <- function(v) paste0("\\$", formatC(round(v), big.mark = ",", format = "d"))
+num  <- function(v) formatC(round(v), big.mark = ",", format = "d")
+main <- function(col, t) r$main[grepl(paste0("^\\(", col), r$main$model) & r$main$term == paste0("post:", t), ]
+rob  <- function(check, s, t) r$robust[grepl(check, r$robust$check, fixed = TRUE) & r$robust$model == s & grepl(t, r$robust$term), ]
+ev   <- function(s, gr, q) r$event[r$event$sample == s & r$event$group == gr & r$event$event_qtr == q, ]
+tst  <- function(s, gr, w) r$tests[r$tests$sample == s & r$tests$group == gr & r$tests$period == w, ]
+aL <- main(2, "low"); aH <- main(2, "high"); sL <- main(4, "low"); sH <- main(4, "high")
+dfw <- x$dfw[x$dfw$region == "DFW Metroplex", ]
+```
+
+\begin{abstract}
+\noindent This paper asks whether Texas counties that received more Paycheck Protection Program (PPP) money per health care worker kept more health care jobs. I compare counties with low, middle and high PPP funding before and after the program began, using quarterly employment data for 2017 to 2022. In the full sample of `r n$counties` counties there is no clear effect: employment in low-funding counties changed by `r sub("%", "\\\\%", pct(aL$estimate))` relative to middle-funding counties (`r pv(aL$p)`), and in high-funding counties by `r sub("%", "\\\\%", pct(aH$estimate))` (`r pv(aH$p)`). In `r n$stable` counties with consistently reported data, low-funding counties did somewhat worse, but the gap began to open before the first loans and high-funding counties did no better. The evidence does not show that more PPP money per worker protected health care jobs, though it cannot rule out a modest effect. The paper also shows that gaps in public employment data can create a misleading pre-program trend.
+\end{abstract}
+
+# Introduction
+
+Congress created the Paycheck Protection Program (PPP) in March 2020 to help small businesses keep workers on payroll. Loans could be forgiven if the money went mostly to wages and staff were kept. Health care was one of the largest recipients. In Texas, medical providers received `r num(x$sba$state_hc_loans_2020)` loans worth `r paste0("\\$", formatC(x$sba$state_hc_dollars_2020 / 1e9, digits = 2, format = "f"))` billion in 2020.
+
+This paper asks a simple question: **did Texas counties that received more PPP money per health care worker keep more health care jobs?**
+
+It extends my earlier graduate study of Georgia. That paper covered 2019 and 2020 and found that low-funding counties lost about 10 to 12 percent more health care employment than middle-funding counties. This version makes three changes:
+
+1. **More years.** The data now run from 2017 to 2022, which gives enough history to check whether the groups were on similar paths before the program.
+2. **An event study.** Effects are estimated quarter by quarter, rather than as one average.
+3. **A check on data quality.** Federal employment data hide some county figures. I test whether that affects the results.
+
+The large Georgia effect does not appear in Texas. The paper explains what the Texas data show, and where they cannot give an answer.
+
+# What Earlier Studies Found
+
+Estimates of PPP's effect on jobs vary widely. @faulkender2020 report large job savings. @chetty2020 find small effects, and @autor2022b find moderate effects that faded over time. @hubbard2020 also use a difference-in-differences design and find that results depend on firm size and study design.
+
+Who received the money, and when, also mattered. @autor2022a argue that PPP was poorly targeted, with much of the money not reaching workers who would have lost their jobs. @bartik2020targeting and @humphries2020 show that access depended on banks and on information about the program. @tasci2021 study the link between PPP lending and job growth across states.
+
+Less is known about health care. @chen2021 describe how loans were spread across health care organizations, but do not estimate effects on jobs. That is the gap this paper addresses for one large state.
+
+# Data
+
+## Sources
+
+The dataset combines public sources for all 254 Texas counties. A separate data pipeline cleans and joins them, and removes borrower names and addresses.
+
+```{r}
+src <- data.frame(
+  Source = c("Small Business Administration PPP Loan Data", "Bureau of Labor Statistics (QCEW)", "Census American Community Survey",
+             "HHS Provider Relief Fund", "Census County Business Patterns", "New York Times COVID-19 data"),
+  Use = c("2020 loan dollars to medical providers", "Quarterly private employment, 2017–2022", "Pre-pandemic population, income, inequality",
+          "Other federal aid to providers", "Share of jobs at sites under 500 workers", "County death rates"))
+knitr::kable(src, "latex", booktabs = TRUE, caption = "Data sources", position = "H", linesep = "")
+```
+
+Health care employment means private jobs in outpatient care, hospitals, and nursing and residential care (NAICS 621, 622 and 623). The main sample has `r n$counties` counties. The other `r 254 - n$counties` had hidden 2019 employment, no private health care jobs, or no medical PPP loans.
+
+## Measuring PPP funding
+
+PPP funding is measured as 2020 loan dollars divided by the average number of health care workers in 2019. I split counties into three equal groups. The middle group is the comparison group.
+
+```{r}
+gt <- data.frame(Group = g$group, Counties = g$counties,
+  Range = paste0("\\$", num(g$min), " – \\$", num(g$max)), Median = paste0("\\$", num(g$median)),
+  Workers = num(g$emp_median), Rural = paste0(round(100 * g$rural_share), "\\%"), row.names = NULL)
+knitr::kable(gt, "latex", booktabs = TRUE, escape = FALSE, align = "lrrrrr", position = "H", linesep = "",
+  col.names = c("Funding", "Counties", "PPP per worker", "Median", "Median workers", "Rural"),
+  caption = "The three funding groups")
+```
+
+The groups are different kinds of places. High-funding counties are mostly small and rural. The typical one had `r num(g["High", "emp_median"])` health care workers, compared with `r num(g["Mid", "emp_median"])` in the middle group. This is why the study compares *changes* over time rather than levels.
+
+## Hidden employment figures {#sec:hidden}
+
+The Bureau of Labor Statistics hides a county's figure when it could reveal information about a single employer. County employment here is the sum of the health care subsectors that are visible in each quarter. If nursing home jobs are hidden in one quarter and visible in the next, employment appears to jump even though nobody was hired.
+
+In `r n$counties - n$stable` of the `r n$counties` counties, the visible subsectors change at some point or a quarter is missing. I therefore report every main result twice:
+
+- **All `r n$counties` counties**, for the widest coverage.
+- **`r n$stable` stable counties**, where the same subsectors are visible in all 24 quarters. These numbers are more consistent, but the sample is smaller, and only `r g["High", "stable"]` high-funding counties remain.
+
+# Where the Money Went
+
+Figure 1 shows that PPP dollars per worker were often highest where health care workforces were smallest. The correlation between the two, both in logs, is `r sub("-", "−", formatC(n$corr, digits = 2, format = "f"))`. Part of this is built in, because the number of workers is also the denominator of the funding measure. Two features of the program also matter. Employers with more than 500 workers were generally not eligible, which excluded most large hospital systems. In addition, some rural public hospitals received PPP loans, but their workers are government employees and so are missing from the private job count. Loans to public hospitals make up `r round(100 * g["High", "public_loan_share"])` percent of PPP dollars in high-funding counties and none in low-funding counties. Some of the highest funding figures are therefore overstated.
+
+```{r, fig.cap="Health care jobs and PPP dollars per worker by county. The outline marks the 11-county Dallas–Fort Worth area. Counties outside the sample are gray."}
+knitr::include_graphics("../outputs/figures/fig1_maps.png")
+```
+
+```{r, fig.cap="PPP dollars per health care worker in the 11 Dallas–Fort Worth counties, 2020.", out.width="82%", fig.align="center"}
+knitr::include_graphics("../outputs/figures/fig2_dfw.png")
+```
+
+Dallas–Fort Worth had `r formatC(dfw$emp_2019_share_tx_pct, digits = 1, format = "f")` percent of the state's private health care jobs and received `r formatC(dfw$ppp_2020_share_tx_pct, digits = 1, format = "f")` percent of its medical PPP dollars. Its share of the money was close to its share of the jobs. Ten of its 11 counties fall in the middle funding group, so the results below say little about differences within the region.
+
+# Method
+
+## Difference-in-differences
+
+The main model compares the change in employment in low- and high-funding counties with the change in middle-funding counties:
+
+$$
+\ln(\text{Emp}_{ct}) = \beta_L (\text{Low}_c \times \text{Post}_t) + \beta_H (\text{High}_c \times \text{Post}_t) + \gamma'(X_c \times \text{Post}_t) + \alpha_c + \lambda_t + \varepsilon_{ct}
+$$
+
+Here $c$ is a county and $t$ is a quarter. $\text{Post}_t$ equals 1 from the second quarter of 2020, when loans began. County fixed effects ($\alpha_c$) remove permanent differences between counties. Quarter fixed effects ($\lambda_t$) remove shocks that hit all of Texas at once. $X_c$ contains log population, median income and the Gini index, all measured before the pandemic. Standard errors are clustered by county. The model uses 2019 and 2020, the same years as the Georgia study.
+
+If more PPP money protected jobs, $\beta_L$ should be negative and $\beta_H$ positive.
+
+## Event study
+
+The event study replaces the single "after" period with a separate estimate for each quarter from 2017 to 2022, measured against the last quarter of 2019:
+
+$$
+\ln(\text{Emp}_{ct}) = \sum_{k \neq 2019Q4} \left[ \beta_{L,k} (\text{Low}_c \times Q_k) + \beta_{H,k} (\text{High}_c \times Q_k) + \gamma_k'(X_c \times Q_k) \right] + \alpha_c + \lambda_t + \varepsilon_{ct}
+$$
+
+where $Q_k$ equals 1 in quarter $k$. The estimates before 2020 act as a check. If the groups were already moving apart, later differences could not be credited to PPP. Estimates near zero support the comparison but do not prove that the groups would have stayed on the same path.
+
+# Results
+
+## Main estimates
+
+```{r}
+cell <- function(i, t) { m <- main(i, t); c(sub("-", "−", formatC(m$estimate, digits = 3, format = "f")), paste0("(", formatC(m$se, digits = 3, format = "f"), ")"), paste0("[", formatC(m$p, digits = 2, format = "f"), "]")) }
+tab <- data.frame(c("Low funding $\\times$ Post", "", "", "High funding $\\times$ Post", "", ""),
+  sapply(1:4, function(i) c(cell(i, "low"), cell(i, "high"))))
+extra <- data.frame(c("Controls", "Counties", "Observations"), sapply(1:4, function(i) c(if (i %in% c(2, 4)) "Yes" else "No", main(i, "low")$counties, num(main(i, "low")$n))))
+names(extra) <- names(tab)
+tx <- knitr::kable(rbind(tab, extra), "latex", booktabs = TRUE, escape = FALSE, align = "lcccc", position = "H",
+  linesep = c("", "", "\\addlinespace", "", "", "\\midrule", "", "", ""),
+  col.names = c("", "(1) All", "(2) All", "(3) Stable", "(4) Stable"), caption = "PPP funding and log health care employment, 2019–2020")
+tx
+```
+
+\begin{small}\noindent Standard errors, clustered by county, are in parentheses and p-values in brackets. The comparison group is middle-funding counties. All models include county and quarter fixed effects.\end{small}
+
+**All counties.** With controls (column 2), low-funding employment changed by `r pct(aL$estimate)` relative to the middle group (`r pv(aL$p)`), and high-funding employment by `r pct(aH$estimate)` (`r pv(aH$p)`). Neither is statistically different from zero. The 95 percent interval for low-funding counties runs from `r pct(aL$lo)` to `r pct(aL$hi)`. A modest effect is possible, but one as large as the Georgia estimate falls outside the interval.
+
+**Stable counties.** The low-funding estimate is `r pct(sL$estimate)` (`r pv(sL$p)`, column 4). It is larger, but still short of the usual 5 percent significance level. High-funding counties again did no better than the middle group (`r pct(sH$estimate)`, `r pv(sH$p)`).
+
+## Quarter-by-quarter estimates
+
+```{r, fig.cap="Event study estimates with 95 percent confidence intervals. Each point is the difference from middle-funding counties, relative to the last quarter of 2019."}
+knitr::include_graphics("../outputs/figures/fig3_event_study.png")
+```
+
+**Before the program.** In the full sample, high-funding counties appear to be declining before 2020. They stood at `r pct(ev("All", "High", -10)$estimate)` in mid-2017 and fell to zero by the end of 2019. In the stable counties this pattern mostly disappears: the same estimate is `r pct(ev("Stable", "High", -10)$estimate)`. Much of the apparent decline therefore seems to come from hidden data rather than real job losses, although the two samples also contain different counties. The joint test of all pre-2020 estimates does not reject similar paths in either sample (`r pv(tst("All", "Both", "pre")$p)` for all counties and `r pv(tst("Stable", "Both", "pre")$p)` for stable counties).
+
+**After the program.** In the full sample, no clear pattern appears after loans began. In the stable counties, low-funding employment drifts down, reaching `r pct(ev("Stable", "Low", 8)$estimate)` by the end of 2021 (`r pv(ev("Stable", "Low", 8)$p)`). Taken together, the post-program estimates in this sample differ from zero (`r pv(tst("Stable", "Both", "post")$p)`), so the groups did move apart. The question is whether PPP was the reason. Three facts argue against that:
+
+1. **It started too early.** The gap was already `r pct(ev("Stable", "Low", 1)$estimate)` in the first quarter of 2020 (`r pv(ev("Stable", "Low", 1)$p)`), before the first loans.
+2. **It kept growing after the money was spent.** If PPP had saved jobs, the gap should be largest in 2020, not in late 2021 and 2022.
+3. **More money did not help.** High-funding counties also ended 2022 below the middle group (`r pct(ev("Stable", "High", 12)$estimate)`, `r pv(ev("Stable", "High", 12)$p)`).
+
+Another explanation is that middle-funding counties, which are larger and less rural, simply grew faster after the pandemic began.
+
+## Robustness checks
+
+```{r, results="asis"}
+b <- r$robust; f <- function(c, s, t) { m <- b[b$check == c & b$model == s & grepl(t, b$term), ]; if (!nrow(m)) return(""); paste0(sub("-", "−", formatC(m$estimate, digits = 3, format = "f")), " [", formatC(m$p, digits = 2, format = "f"), "]") }
+grp <- unique(b$check[grepl("low", b$term)]); con <- setdiff(unique(b$check), grp)
+rt <- data.frame(grp, sapply(grp, f, "All", "low"), sapply(grp, f, "All", "high"), sapply(grp, f, "Stable", "low"), sapply(grp, f, "Stable", "high"), row.names = NULL)
+cat("\\begingroup\\setlength{\\tabcolsep}{4.5pt}\\small\n")
+cat(knitr::kable(rt, "latex", booktabs = TRUE, align = "lcccc", position = "H", linesep = "",
+  col.names = c("Check", "All: Low", "All: High", "Stable: Low", "Stable: High"), caption = "Robustness of the group comparisons (estimate and p-value)"))
+cat("\n\\endgroup\n")
+```
+
+```{r}
+ct <- data.frame(sub("Continuous: ", "", con), sapply(con, f, "All", "ppp"), sapply(con, f, "Stable", "ppp"), row.names = NULL)
+ct[[1]] <- c("Log PPP dollars per worker", "Ten more weeks of eligible payroll")
+knitr::kable(ct, "latex", booktabs = TRUE, align = "lcc", position = "H", linesep = "",
+  col.names = c("Funding measure", "All counties", "Stable counties"), caption = "Funding measured continuously (estimate and p-value)")
+```
+
+No check finds an effect that is significant at the 5 percent level. The closest is the low-funding estimate among stable counties without a public hospital (`r pv(rob("public hospital", "Stable", "low")$p)`). The placebo test uses 2017 to 2019 data, pretends the program began in the second quarter of 2019, and finds no significant effect, as it should. The full-sample estimate for high-funding counties is still sizable, which reflects the earlier decline discussed above.
+
+The continuous measures use the actual amount of funding rather than three groups. The second one divides PPP dollars by payroll at sites with fewer than 500 workers, which is closer to who could apply. Both estimates are positive, small and not statistically significant.
+
+# Discussion
+
+The results do not show that more PPP money per worker protected health care jobs in Texas. There are several reasons this could be true even if the program helped individual clinics:
+
+- **Need for staff.** Health care providers must keep enough staff to care for patients, so many jobs may have been kept without a loan.
+- **Other aid.** Hospitals and clinics also received direct federal relief payments.
+- **County totals.** Large employers that could not get PPP make up much of the job count, which can hide changes at small practices.
+
+The result also shows how much research design matters. The Georgia study used one year of pre-program data and did not adjust for changes in hidden figures. A large estimate from that kind of design should be treated with caution until those checks are done. The difference could also reflect real differences between the two states, which this paper does not test.
+
+# Limitations
+
+1. **No untreated group.** Nearly every county received PPP money. The study compares more funding with less funding, not funding with none.
+2. **Funding was not random.** PPP dollars per worker depended on local banks, employer size and the kinds of providers in each county. Those factors may also affect jobs.
+3. **County data, not employer data.** The study cannot see whether the practices that received loans kept their own staff.
+4. **Undercounted jobs.** Even in stable counties, a subsector can be hidden in every quarter. All three subsectors are always visible in only `r n$always_visible_stable` of the `r n$stable` stable counties. Where one is hidden, jobs are undercounted and funding per worker is overstated.
+5. **Public hospitals.** Some of their loans are counted, but their workers are not. Dropping counties with a public hospital does not change the conclusion.
+6. **Choosing stable counties.** Whether a county's figures stay visible may itself depend on how its employers changed during the period.
+
+A stronger design would use employer payroll records, or a source of variation in PPP access that is unrelated to local health care jobs. Differences in how quickly local banks processed loans are one possibility for future work.
+
+# Conclusion
+
+Texas counties that received more PPP money per health care worker did not clearly keep more health care jobs. The full-sample estimates are close to zero. The stable sample hints at weaker employment in low-funding counties, but the timing does not fit the program. The data are consistent with a modest effect or with none. They do not support the large effect found in the earlier Georgia study.
+
+The practical lesson is about evidence as much as policy. Checking earlier trends and understanding how public data are reported changed the conclusion.
+
+# References {-}
